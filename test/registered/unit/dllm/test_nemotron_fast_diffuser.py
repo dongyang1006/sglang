@@ -646,6 +646,10 @@ class TestNemotronFastDiffuser(CustomTestCase):
                                 stack,
                             )
 
+                    def _clamp_output(req):
+                        if req.rid == "sched-overlong":
+                            req.set_finish_with_abort("Insufficient KV capacity")
+
                     sched_stub = SimpleNamespace(
                         enable_session_radix_cache=False,
                         session_controller={"s-sched": sched_session},
@@ -659,7 +663,7 @@ class TestNemotronFastDiffuser(CustomTestCase):
                         _create_generation_req=lambda _recv, *a, **kw: Req(*a, **kw),
                         dllm_config=dllm_cfg,
                         metrics_reporter=SimpleNamespace(enable_metrics=False),
-                        init_req_max_new_tokens=noop,
+                        init_req_max_new_tokens=_clamp_output,
                         _add_request_to_queue=queued.append,
                         _maybe_namespace_elastic_radix_cache=noop,
                         _record_kv_event_lora_name=noop,
