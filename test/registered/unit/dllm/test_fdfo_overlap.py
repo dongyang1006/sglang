@@ -27,6 +27,9 @@ from sglang.srt.dllm.overlap import (
 from sglang.srt.layers.logits_processor import LogitsProcessorOutput
 from sglang.srt.managers.req import Req
 from sglang.srt.managers.schedule_batch import ScheduleBatch
+from sglang.srt.managers.scheduler_components.metrics_reporter import (
+    SchedulerMetricsReporter,
+)
 from sglang.srt.managers.scheduler_components.prefill_admission import (
     AddReqResult,
     PrefillAdder,
@@ -797,6 +800,26 @@ class TestFdfoOverlap(CustomTestCase):
         self.scheduler._process_dllm_batches(adder, running)
         self.assertEqual(adder.can_run_list, [first])
         self.assertEqual(first.extend_end, 4)
+
+    def test_stalled_retraction_without_backup_counts_an_abort(self):
+        """An unrecoverable row counts only toward the 503 abort metric."""
+        first, second = self.req([1]), self.req([2])
+        first.kv.req_pool_idx, second.kv.req_pool_idx = 0, 1
+        self.scheduler.tree_cache = RadixCache.create_simulated()
+        self.scheduler.request_retirer.retract.return_value = False
+        reporter = SchedulerMetricsReporter.__new__(SchedulerMetricsReporter)
+        reporter.enable_metrics = True
+        reporter.metrics_collector = Mock()
+        self.scheduler.metrics_reporter = reporter
+
+        self.scheduler._retract_stalled_dllm_request()
+
+        self.assertEqual(second.to_finish.status_code, 503)
+        self.assertEqual(reporter.num_retracted_reqs, 0)
+        reporter.metrics_collector.increment_retraction_aborts.assert_called_once_with(
+            1
+        )
+        reporter.metrics_collector.increment_retracted_reqs.assert_not_called()
 
     def test_last_holder_waits_for_transfers_but_not_parked_rows(self):
         holder = self.req([1])
