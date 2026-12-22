@@ -605,6 +605,7 @@ class TestNemotronFastDiffuser(CustomTestCase):
                     from sglang.srt.speculative.spec_info import SpeculativeAlgorithm
 
                     aborted = []
+                    retired = []
                     queued = []
                     sched_session = Session(128, session_id="s-sched")
                     noop = lambda *_a, **_kw: None
@@ -617,7 +618,7 @@ class TestNemotronFastDiffuser(CustomTestCase):
                             uocr_runtime=None,
                             sampling_params_pool=SimpleNamespace(release=noop),
                             send_abort_output=on_abort,
-                            stream_output=noop,
+                            stream_output=lambda rows, _: retired.extend(rows),
                         )
 
                     def _send_request(
@@ -765,8 +766,16 @@ class TestNemotronFastDiffuser(CustomTestCase):
                                 parent_rid="sched-valid-first",
                                 **bad_extra,
                             )
-                            refused_req = queued.pop()
-                            self.assertIsInstance(refused_req.to_finish, FINISH_ABORT)
+                            if bad_rid == "sched-overlong":
+                                self.assertEqual(queued, [])
+                                refused_req = retired.pop()
+                                self.assertEqual(refused_req.rid, bad_rid)
+                                reason = refused_req.finished_reason
+                                self.assertEqual(reason.status_code, 400)
+                                self.assertIn("Input length", reason.message)
+                            else:
+                                reason = queued.pop().to_finish
+                            self.assertIsInstance(reason, FINISH_ABORT)
                             self.assertNotIn(bad_rid, sched_session.turns)
                             _assert_rejected_child(
                                 f"{bad_rid}-child", array("q", [11]), bad_rid
